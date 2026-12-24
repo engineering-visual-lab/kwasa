@@ -44,7 +44,7 @@ import { SiteTour, type TourStop } from './SiteTour';
 import { SettingsPanel } from './SettingsPanel';
 import { TeleportMenu } from './TeleportMenu';
 import { ScadaPanel } from './ScadaPanel';
-import { buildKwasa, KWASA_MARK } from './Kwasa';
+import { buildKwasa, KWASA_CORNERS } from './Kwasa';
 
 /** Real 3D infrastructure only: no people, vehicles, trees or village houses. Free camera and CCTV cameras. */
 export class SiteEngine {
@@ -411,7 +411,8 @@ export class SiteEngine {
       const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180, r = dist * Math.cos(e);
       const pos = V(p.x + r * Math.sin(a), p.y + dist * Math.sin(e), p.z + r * Math.cos(a));
       pos.y = Math.max(pos.y, terrain.heightAt(pos.x, pos.z) + 3);
-      cams.push({ name, pos, look: p });
+      const intakeCam = name === 'River intake and screens' || name === 'Raw water pumps';
+      cams.push({ site: intakeCam ? 'Afilgate Intake Site' : 'Afilgate WTP Site', name, pos, look: p });
     };
     const unit = (x: number, y: number) => det?.sitePos(x, y, -16.4, root);
     const rake = at('01TR01');
@@ -436,18 +437,28 @@ export class SiteEngine {
     add('Admin building', adminRect2 && V(adminRect2.x, plan.pad + 5, adminRect2.z), 55, 30, 180);
 
     // KWASA headquarters, far from the plant; its camera stands on the marked point and looks east. Opens first.
-    const k = terrain.utmToLocal(KWASA_MARK.E, KWASA_MARK.N);
-    const hq = buildKwasa();
+    const [nw, ne, se, sw] = KWASA_CORNERS.map(([e, n]) => terrain.utmToLocal(e, n));
+    const k = { x: (nw.x + ne.x + se.x + sw.x) / 4, z: (nw.z + ne.z + se.z + sw.z) / 4 };
+    const yaw = -Math.atan2(ne.z - nw.z + se.z - sw.z, ne.x - nw.x + se.x - sw.x);
+    const hq = buildKwasa(Math.hypot(ne.x - nw.x, ne.z - nw.z), Math.hypot(sw.x - nw.x, sw.z - nw.z));
     hq.position.set(k.x, plan.pad, k.z);
+    hq.rotation.y = yaw;
     root.add(hq);
-    const hqCam: Cctv = { name: 'KWASA Building', pos: V(k.x - 8, plan.pad + 20, k.z + 3), look: V(k.x + 43, plan.pad + 13, k.z - 1) };
-    cams.unshift(hqCam);
+    // HQ cameras, given in the building's own frame (x along the long side, z south)
+    const hqAt = (x: number, y: number, z: number) => V(x, y, z).applyAxisAngle(V(0, 1, 0), yaw).add(V(k.x, plan.pad, k.z));
+    const hqCams: Cctv[] = [
+      { site: 'HQ Building', name: 'HQ front (west)', pos: hqAt(-75, 24, 4), look: hqAt(0, 13, 0) },
+      { site: 'HQ Building', name: 'HQ top view', pos: hqAt(0, 120, 45), look: hqAt(0, 20, 0) },
+    ];
+    cams.unshift(...hqCams);
     this.settle = () => {
       // once the outer terrain is there, put the building on its ground level
       const dy = terrain.heightAt(k.x, k.z) + 0.3 - hq.position.y;
       hq.position.y += dy;
-      hqCam.pos.y += dy;
-      hqCam.look.y += dy;
+      for (const c of hqCams) {
+        c.pos.y += dy;
+        c.look.y += dy;
+      }
       this.viewer.refresh(0);
     };
 
@@ -472,7 +483,7 @@ export class SiteEngine {
       busy: () => this.panel.isOpen || this.teleport.isOpen,
     });
     // "Go to": the free camera is put near the chosen place
-    this.teleport = new TeleportMenu(container, cams.slice(1, 10).map((c) => ({ name: c.name, note: '', go: () => this.viewer.place(c.pos, c.look) })));
+    this.teleport = new TeleportMenu(container, cams.filter((c) => c.site !== 'HQ Building').slice(0, 9).map((c) => ({ name: c.name, note: '', go: () => this.viewer.place(c.pos, c.look) })));
     this.map2d = new View2D(container, {
       renderer: this.renderer,
       scene: this.scene,

@@ -4,7 +4,7 @@ import type { SiteTerrain } from './SiteTerrain';
 import { Settings } from './SiteSettings';
 
 /** A CCTV camera: fixed position and the point it watches (site metres). */
-export interface Cctv { name: string; pos: THREE.Vector3; look: THREE.Vector3 }
+export interface Cctv { site: string; name: string; pos: THREE.Vector3; look: THREE.Vector3 }
 interface Hooks { night(): void; pipes(): void; names(): void; tour(): void; scada(): void; goto(): void }
 
 const CSS = `
@@ -14,6 +14,10 @@ const CSS = `
 .vw-panel{position:fixed;top:calc(58px + env(safe-area-inset-top,0px));right:10px;bottom:10px;width:min(250px,70vw);overflow:auto;display:flex;flex-direction:column;gap:6px;z-index:6}
 .vw-row{display:flex;gap:6px}.vw-row button{flex:1}
 .vw-panel input{width:100%}
+.vw-panel>*{flex-shrink:0}
+.vw-panel select,.vw-panel input[type=search]{box-sizing:border-box;width:100%;font:14px system-ui,sans-serif;color:#e8f0f3;background:rgba(16,30,38,.94);border:1px solid #46606e;border-radius:8px;padding:9px 10px}
+.vw-list{display:flex;flex-direction:column;gap:4px;max-height:38vh;overflow:auto}
+.vw-list button{text-align:left;flex-shrink:0}
 .vw-tag{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:10px;z-index:5;font:14px system-ui;color:#fff;background:rgba(0,0,0,.55);padding:6px 10px;border-radius:6px;pointer-events:none}
 .vw-stick{position:fixed;left:18px;bottom:46px;width:120px;height:120px;border-radius:50%;background:rgba(16,30,38,.45);border:1px solid #6d8794;touch-action:none;z-index:5}
 .vw-stick i{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(232,240,243,.75)}
@@ -32,7 +36,10 @@ export class Viewer {
   private lift = 0;
   private tag = document.createElement('div');
   private panel = document.createElement('div');
-  private buttons: HTMLButtonElement[] = [];
+  private free!: HTMLButtonElement;
+  private search = document.createElement('input');
+  private list = document.createElement('div');
+  private items: HTMLButtonElement[] = [];
 
   constructor(
     parent: HTMLElement,
@@ -65,8 +72,8 @@ export class Viewer {
       this.panel.style.display = hide ? 'none' : '';
       top.textContent = hide ? 'Show cameras' : 'Hide panel';
     });
-    this.buttons.push(button('Free camera', () => this.select(-1)));
-    cams.forEach((c, i) => this.buttons.push(button(`CAM ${i + 1}: ${c.name}`, () => this.select(i))));
+    this.free = button('Free camera', () => this.select(-1));
+    this.cameraPicker(button);
     const row = document.createElement('div');
     row.className = 'vw-row';
     this.panel.appendChild(row);
@@ -105,6 +112,47 @@ export class Viewer {
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
     this.select(cams.length ? 0 : -1);
+  }
+
+  /** Site drop-down, then a search box that opens the list of that site's cameras. */
+  private cameraPicker(button: (t: string, f?: () => void, into?: HTMLElement) => HTMLButtonElement): void {
+    const site = document.createElement('select');
+    site.setAttribute('aria-label', 'Site');
+    for (const name of new Set(this.cams.map((c) => c.site))) site.add(new Option(name, name));
+    this.search.type = 'search';
+    this.search.setAttribute('aria-label', 'Search camera');
+    this.list.className = 'vw-list';
+    this.list.style.display = 'none';
+    const filter = () => {
+      const q = this.search.value.trim().toLowerCase();
+      this.items.forEach((b, i) => {
+        const c = this.cams[i];
+        b.style.display = c.site === site.value && `cam ${i + 1} ${c.name}`.toLowerCase().includes(q) ? '' : 'none';
+      });
+    };
+    const show = (on: boolean) => {
+      this.list.style.display = on ? '' : 'none';
+      if (on) filter();
+    };
+    this.items = this.cams.map((c, i) => button(`CAM ${i + 1}: ${c.name}`, () => {
+      this.select(i);
+      this.search.value = '';
+      this.search.blur();
+      show(false);
+    }, this.list));
+    this.panel.append(site, this.search, this.list);
+    site.addEventListener('change', () => {
+      site.blur();
+      this.search.value = '';
+      show(true);
+    });
+    this.search.addEventListener('focus', () => show(true));
+    this.search.addEventListener('click', () => show(true));
+    this.search.addEventListener('input', () => show(true));
+    this.search.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { this.search.blur(); show(false); }
+      if (e.key === 'Enter') this.items.find((b) => b.style.display !== 'none')?.click();
+    });
   }
 
   private touchUi(ui: HTMLElement, button: (t: string, f?: () => void, into?: HTMLElement) => HTMLButtonElement): void {
@@ -213,7 +261,9 @@ export class Viewer {
 
   private select(i: number): void {
     this.cam = i;
-    this.buttons.forEach((b, k) => b.classList.toggle('on', k === i + 1));
+    this.free.classList.toggle('on', i < 0);
+    this.items.forEach((b, k) => b.classList.toggle('on', k === i));
+    this.search.placeholder = i < 0 ? 'Search camera…' : `CAM ${i + 1}: ${this.cams[i].name}`;
     const c = this.cams[i];
     this.fov = Settings.get().fov;
     if (!c) return;

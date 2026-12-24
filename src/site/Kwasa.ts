@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-/** KWASA headquarters. Marked point (UTM 45N) on the west side of the building; sizes are estimates from a satellite picture. */
-export const KWASA_MARK = { E: 761912.16, N: 2527213.17 };
+/** KWASA headquarters footprint (UTM 45N): the red rectangle of the user's Google Earth picture, corners NW, NE, SE, SW. */
+export const KWASA_CORNERS: [number, number][] = [[761933.72, 2527212.43], [761972.89, 2527216.05], [761975.28, 2527194.59], [761936.54, 2527189.6]];
 
-/** Built round the marked point: x east, z south, y from the ground. */
-export function buildKwasa(): THREE.Group {
+/** Built with the footprint centred on the origin: x along the long side (east), z south, y from the ground. */
+export function buildKwasa(width: number, depth: number): THREE.Group {
   const g = new THREE.Group();
   const mat = (color: number) => new THREE.MeshLambertMaterial({ color });
   const wall = mat(0xd9d2c3), slab = mat(0xeee9dc), glass = mat(0x355a70), roof = mat(0x8d867c);
@@ -65,5 +65,10 @@ export function buildKwasa(): THREE.Group {
   board.rotation.y = -Math.PI / 2;
   board.position.set(cx - W / 2 - 0.2, H - 1.8, -1);
   g.add(board);
-  return g;
+  // the block was drawn 42 x 22 m with its centre at (43.5, -1): centre it and fit it to the footprint
+  g.position.set(-43.5, 0, 1);
+  const fit = new THREE.Group();
+  fit.scale.set(width / 42, 1, depth / 22);
+  fit.add(g);
+  return new THREE.Group().add(fit);
 }

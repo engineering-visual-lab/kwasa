@@ -55,3 +55,8 @@ Type-checked only (the uploaded zip lacks some files, so a full build was not po
 - Restored from the pre-v2.0 code (harness.zip): 2D map (View2D), SCADA panel, guided tour, mini map / position box / key help (SiteHud), settings, Go to menu (now jumps to the CCTV views), light switch (L, near a board), plant device (O, near it), day / night / cycle, name labels (default near).
 - Phone buttons in the camera panel: Tour, SCADA, Go to. 2D MAP at the top, gear for settings. Satellite: SatelliteGround's own button / N.
 - Any change from here: do not remove a feature the user did not name.
+
+# v2.2: cameras by site, HQ building on its real footprint
+- Camera panel: site drop-down (HQ Building, Afilgate WTP Site, Afilgate Intake Site) + search box that opens that site's camera list (Viewer.cameraPicker). Each Cctv has `site`; a new site appears in the drop-down once a camera with that site name is added in SiteEngine.ts.
+- HQ building: placed, sized and turned to KWASA_CORNERS (Kwasa.ts), taken from the user's Google Earth picture (marked points 761875.57 E 2527178.33 N and 761995.89 E 2527265.17 N). The roof in the picture reaches further north than the red rectangle; only the rectangle is used. Height (8 floors) is still an estimate.
+- HQ cameras: front (west), top view.
