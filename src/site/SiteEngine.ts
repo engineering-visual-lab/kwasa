@@ -31,13 +31,19 @@ import { PlantControl } from './PlantControl';
 import { SiteCwr, cwrPlace, shapeCwrGround } from './SiteCwr';
 import { SiteOht } from './SiteOht';
 import { SiteAudio, type Source } from './SiteAudio';
-import { Settings } from './SiteSettings';
+import { Settings, LABEL_NEXT } from './SiteSettings';
 import { SiteIntakeMech } from './SiteIntakeMech';
 import { SiteIntakeHouse } from './SiteIntakeHouse';
 import { buildPlanChambers, digPlanChambers } from './ValveChamber';
 
 import { setSitePlayable, setSiteRect } from '../world/WorldGrid';
 import { Viewer, type Cctv } from './Viewer';
+import { View2D } from './View2D';
+import { SiteHud, type SiteMapData } from './SiteHud';
+import { SiteTour, type TourStop } from './SiteTour';
+import { SettingsPanel } from './SettingsPanel';
+import { TeleportMenu } from './TeleportMenu';
+import { ScadaPanel } from './ScadaPanel';
 import { buildKwasa, KWASA_MARK } from './Kwasa';
 
 /** Real 3D infrastructure only: no people, vehicles, trees or village houses. Free camera and CCTV cameras. */
@@ -52,7 +58,6 @@ export class SiteEngine {
   private land?: LandLayer;
   private net3d?: Pipes3D;
   private sat?: SatelliteGround;
-  private satOn = false;
   private env: Environment;
   private world: SiteWorld;
   private origin: FloatingOrigin;
@@ -69,6 +74,12 @@ export class SiteEngine {
   private oht?: SiteOht;
   private audio?: SiteAudio;
   private viewer!: Viewer;
+  private map2d!: View2D;
+  private hud!: SiteHud;
+  private tour!: SiteTour;
+  private panel!: ScadaPanel;
+  private teleport!: TeleportMenu;
+  private pressed = new Set<string>();
   private earW = new THREE.Vector3();
   private settle = (): void => {};
 
@@ -350,26 +361,67 @@ export class SiteEngine {
       }
       this.audio = new SiteAudio(src);
     }
+    this.panel = new ScadaPanel(P, this.lights);
+    const q0b = new URLSearchParams(location.search);
+    // guided tour (Y): the camera follows the water from the river to the overhead tank, an English voice explains each unit
+    {
+      const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+      const at = (tag: string, dy = 0) => { const p = P.get(tag)?.pos; return p ? p.clone().setY(p.y + dy) : undefined; };
+      const stops: TourStop[] = [];
+      const add = (p: THREE.Vector3 | undefined, s: Omit<TourStop, 'at'>) => p && stops.push({ ...s, at: p });
+      const rake = at('01TR01');
+      const wtpC = det ? det.sitePos(28, 6, -16.4, root) : undefined;
+      if (rake && wtpC) add(rake.clone().lerp(wtpC, 0.5).setY(plan.pad + 10), { title: 'Afilgate water supply', text: 'Welcome to the Afilgate water treatment plant. River water is taken at the intake, pumped through the raw water main to the treatment plant, cleaned in four steps, stored, and pumped to the town. Let us follow the water.', dist: 400, el: 34, az: 200 });
+      add(at('01TR01'), { title: '1. River intake and screens', text: 'The intake draws water from the river. A trash rake and fine screens stop leaves, plastic and floating debris before the water reaches the pumps. The sluice gates can isolate each channel for maintenance.', dist: 34, el: 28, az: 140, box: [5, 4, 5] });
+      add(at('01RP01') ?? at('01RP02'), { title: '2. Raw water pumps', text: 'Four raw water pumps lift the screened water into the raw water main. Normally three run and one stands by. Each pump has its own non return valve and motorized valve.', dist: 26, el: 30, az: 60, box: [4, 3, 4] });
+      const bfv = this.plant.devices.find((d) => d.area === 'Raw water main');
+      add(bfv?.pos?.clone(), { title: '3. Raw water main', text: 'The raw water main is a buried pipeline from the intake to the plant. Butterfly valves in chambers along the route let the operators isolate sections and drain the line.', dist: 30, el: 35, az: 30, box: [2, 2, 2] });
+      const ipr = plan.ipr?.water;
+      if (ipr) add(V(ipr.x, plan.pad, ipr.z), { title: '4. Impounding reservoir', text: 'The impounding reservoir stores raw water for several days. Here the water settles, the heavy silt drops to the bottom, and the plant has a reserve when the river is muddy or low.', dist: 190, el: 32, az: 210 });
+      add(at('P-1'), { title: '5. IPR pumping station', text: 'Submersible pumps in the IPR pumping station send the stored raw water to the treatment plant at a steady rate. Gate valves on each riser allow a pump to be taken out of service.', dist: 22, el: 28, az: 120, box: [4, 3, 4] });
+      if (det) {
+        add(det.sitePos(48.5, 7, -16.4, root), { title: '6. Parshall flume and flash mixing', text: 'The raw water enters the Parshall flume, where the flow is measured. Coagulant is dosed here, and the hydraulic jump mixes it into the water within seconds.', dist: 15, el: 42, az: 70, box: [3, 1.5, 2] });
+        add(det.sitePos(40, 7, -16.4, root), { title: '7. Flocculation', text: 'In the baffled flocculators the water winds slowly around the walls. The gentle mixing lets the tiny particles join together into larger flocs that can settle.', dist: 34, el: 45, az: 40, box: [6, 2, 9] });
+        add(det.sitePos(26, 7, -16.4, root), { title: '8. Settling tanks', text: 'In the tube settlers the water rises slowly and the heavy flocs fall out as sludge. Clear water at the top spills into the launders and flows on to the filters.', dist: 42, el: 42, az: 20, box: [8, 2, 10] });
+        add(det.sitePos(9, 5, -16.4, root), {
+          title: '9. Rapid sand filters',
+          text: 'The rapid sand filters remove the last fine particles. As the sand clogs, the head loss rises. When it is too high, or after the set run time, the filter is backwashed automatically: air scour first, then a water wash, then it refills and returns to service. Watch one filter washing now.',
+          dist: 34, el: 40, az: 330, box: [9, 2.5, 10],
+          enter: () => { const i = det.filters.findIndex((f) => f.state === 'filtering'); if (i >= 0) det.backwash(i); },
+        });
+      }
+      add(at('BP-1'), { title: '10. Chemical and chlorine building', text: 'This building stores and doses the chemicals: coagulant for the flash mixer and chlorine for disinfection. Dosing pumps are paced to the plant flow.', dist: 26, el: 30, az: 250, box: [4, 3, 4] });
+      if (cwrAt) add(V(cwrAt.x, plan.pad + 2, cwrAt.z), { title: '11. Clear water reservoir', text: 'The filtered and chlorinated water is stored in the clear water reservoir. It gives chlorine time to act and balances the steady plant output against the changing town demand.', dist: 60, el: 38, az: 160 });
+      add(at('DPU-2'), { title: '12. Distribution pump house', text: 'The distribution pumps take water from the reservoir and push it into the town network and up to the overhead tank. Two pumps run, the third starts when the demand is high.', dist: 18, el: 25, az: 100, box: [5, 3, 4] });
+      add(at('GEN-1'), { title: '13. Electrical room and generator', text: 'The plant is fed at eleven kilovolts through a vacuum circuit breaker in the electrical control room and the transformer next to it. The standby diesel generator has a room of its own beside them: when the grid fails, it starts automatically and keeps the pumps running.', dist: 20, el: 25, az: 240, box: [5, 2.5, 3] });
+      if (plan.oht) add(V(plan.oht.x, plan.pad + 29.5, plan.oht.z), { title: '14. Overhead tank', text: 'The overhead tank holds four hundred cubic metres on a thirty metre staging. Its height gives steady pressure to the town. A motorized inlet valve closes when the tank is full.', dist: 70, el: 18, az: 200, box: [6, 5, 6] });
+      add(at('CL-1'), { title: '15. Chlorination', text: 'A gas chlorinator adds a final dose of chlorine to the water going to the town, so that it stays safe all the way to the consumers taps.', dist: 16, el: 25, az: 60, box: [2.5, 2, 2.5] });
+      if (adminRect && this.admin) add(V(adminRect.x, plan.pad + 5, adminRect.z), { title: '16. Administration and SCADA', text: 'Everything you have seen is monitored and controlled from the SCADA room in the administration building. Thank you for joining the tour of the Afilgate water supply.', dist: 55, el: 30, az: 180 });
+      const g = (x: number, z: number) => terrain.heightAt(x, z);
+      this.tour = new SiteTour(stops, this.camera, container, this.scene, (s, out) => this.origin.toLocal(s, out), g);
+      const tq = new URLSearchParams(location.search).get('tour'); // debug: ?tour=N starts the tour at stop N
+      if (tq !== null) setTimeout(() => { this.tour.start(Number(tq) || 0); if (q0b.has('hold')) this.tour.togglePause(); }, 4000);
+    }
     // CCTV cameras: what each one watches (site metres), distance, tilt and compass angle from it
     const cams: Cctv[] = [];
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
     const at = (tag: string) => this.plant.get(tag)?.pos?.clone();
-    const add = (name: string, p: THREE.Vector3 | undefined, dist: number, el: number, az: number, pole = true) => {
+    const add = (name: string, p: THREE.Vector3 | undefined, dist: number, el: number, az: number) => {
       if (!p) return;
       const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180, r = dist * Math.cos(e);
       const pos = V(p.x + r * Math.sin(a), p.y + dist * Math.sin(e), p.z + r * Math.cos(a));
       pos.y = Math.max(pos.y, terrain.heightAt(pos.x, pos.z) + 3);
-      cams.push({ name, pos, look: p, pole });
+      cams.push({ name, pos, look: p });
     };
     const unit = (x: number, y: number) => det?.sitePos(x, y, -16.4, root);
     const rake = at('01TR01');
     const bx = plan.boundary.reduce((s, q) => s + q[0], 0) / plan.boundary.length;
     const bz = plan.boundary.reduce((s, q) => s + q[1], 0) / plan.boundary.length;
-    add('Whole plant', V(bx, plan.pad + 5, bz), 330, 38, 200, false);
+    add('Whole plant', V(bx, plan.pad + 5, bz), 330, 38, 200);
     add('Main gate', V(plan.gate.x[0], plan.pad + 1.5, plan.gate.x[1]), 24, 22, 40);
     add('River intake and screens', rake, 34, 28, 140);
     add('Raw water pumps', at('01RP01') ?? at('01RP02'), 24, 30, 60);
-    add('Impounding reservoir', plan.ipr?.water && V(plan.ipr.water.x, plan.pad, plan.ipr.water.z), 120, 30, 210, false);
+    add('Impounding reservoir', plan.ipr?.water && V(plan.ipr.water.x, plan.pad, plan.ipr.water.z), 120, 30, 210);
     add('IPR pumping station', at('P-1'), 22, 28, 120);
     add('Parshall flume', unit(48.5, 7), 15, 42, 70);
     add('Flocculators', unit(40, 7), 34, 45, 40);
@@ -388,10 +440,7 @@ export class SiteEngine {
     const hq = buildKwasa();
     hq.position.set(k.x, plan.pad, k.z);
     root.add(hq);
-    const hqCam: Cctv = { name: 'KWASA Building', pos: V(k.x - 8, plan.pad + 20, k.z + 3), look: V(k.x + 43, plan.pad + 13, k.z - 1), pole: false };
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 19.5, 8), new THREE.MeshLambertMaterial({ color: 0x8b959b }));
-    mast.position.set(-8, 9.75, 3);
-    hq.add(mast);
+    const hqCam: Cctv = { name: 'KWASA Building', pos: V(k.x - 8, plan.pad + 20, k.z + 3), look: V(k.x + 43, plan.pad + 13, k.z - 1) };
     cams.unshift(hqCam);
     this.settle = () => {
       // once the outer terrain is there, put the building on its ground level
@@ -406,14 +455,46 @@ export class SiteEngine {
       night: () => this.env.setTimeMode(this.env.timeMode === 'day' ? 'night' : 'day'),
       pipes: () => this.setGroundXray(!this.xray),
       names: () => Settings.set('labels', Settings.get().labels === 'off' ? 'near' : 'off'),
-      satellite: () => {
-        if (this.sat) this.satOn = !this.satOn;
+      tour: () => this.toggleTour(),
+      scada: () => this.panel.toggle(),
+      goto: () => this.teleport.toggle(),
+    });
+    const mapRoads: SiteMapData['roads'] = Object.entries(layout.roads).map(([k, pts]) => ({ pts, width: layout.roadWidths?.[k] ?? 6, major: (layout.roadKinds ?? {})[k] !== 'bazar' && !k.startsWith('intake:') }));
+    for (const r of plan.roads) mapRoads.push({ pts: r.pts, width: r.width });
+    if (intake) for (const r of intake.roads) mapRoads.push({ pts: r.pts, width: r.width });
+    const sites: SiteMapData['sites'] = [{ name: 'WTP', poly: plan.boundary }];
+    if (intake) sites.push({ name: 'Intake', poly: intake.boundary });
+    this.hud = new SiteHud(container, terrain, { roads: mapRoads, sites });
+    new SettingsPanel(container, {
+      time: () => this.env.timeMode,
+      setTime: (m) => this.env.setTimeMode(m),
+      tour: () => this.tour.start(),
+      busy: () => this.panel.isOpen || this.teleport.isOpen,
+    });
+    // "Go to": the free camera is put near the chosen place
+    this.teleport = new TeleportMenu(container, cams.slice(1, 10).map((c) => ({ name: c.name, note: '', go: () => this.viewer.place(c.pos, c.look) })));
+    this.map2d = new View2D(container, {
+      renderer: this.renderer,
+      scene: this.scene,
+      origin: () => this.origin.origin,
+      focus: () => this.origin.toWorld(this.camera.position, new THREE.Vector3()),
+      goTo: (x, z) => {
+        const y = terrain.heightAt(x, z);
+        this.viewer.place(new THREE.Vector3(x, y + 45, z + 60), new THREE.Vector3(x, y, z));
       },
     });
-    this.scene.add(this.viewer.poles);
+    window.addEventListener('keydown', (e) => {
+      if (!e.repeat && !(e.target instanceof HTMLInputElement)) this.pressed.add(e.code);
+    });
+    let shadowWas = '';
     Settings.watch((st) => {
       this.audio?.setLevels(st.volume, st.ambience);
       this.audio?.setMuted(!st.sound);
+      if (st.shadows !== shadowWas) {
+        shadowWas = st.shadows;
+        const spec = { low: { size: 1024, extent: 110 }, medium: { size: 2048, extent: 140 }, high: { size: 4096, extent: 200 }, off: {} }[st.shadows];
+        this.env.applyShadow(st.shadows, { ...SHADOW_SPECS[st.shadows], ...spec });
+      }
     });
     this.loop = new GameLoop(this.time, () => {}, this.render);
     this.loop.maxFps = 60;
@@ -439,7 +520,22 @@ export class SiteEngine {
   }
 
   private render = (dt: number): void => {
+    this.container.classList.toggle('map-open', this.map2d.active);
+    if (this.map2d.active) {
+      this.pressed.clear();
+      this.sat?.update(null);
+      this.land?.update(null);
+      this.net3d?.update(null);
+      this.map2d.render();
+      return;
+    }
     this.viewer.update(dt);
+    if (this.tour.active) {
+      this.tour.update(dt);
+      this.viewer.follow();
+    }
+    SiteWtp.quiet = this.tour.active;
+    this.hud.setQuiet(this.tour.active);
     const eye = this.origin.toWorld(this.camera.position, this.earW);
     this.intakeMech?.update(dt);
     if (this.wtpDetail) this.wtpDetail.flow = this.plant.state.qWtp;
@@ -450,10 +546,18 @@ export class SiteEngine {
     this.admin?.update(dt, near, this.time.elapsed);
     this.warehouse?.update(dt, near);
     this.chemical?.update(dt);
-    this.lights.update(dt, eye, this.env.lampOn, false);
+    const lm = this.lights.update(dt, eye, this.env.lampOn, this.pressed.has('KeyL'));
+    if (lm) this.hud.toast(lm, 2500);
     this.lights.nightGlow(this.camera.fov, this.renderer.domElement.height);
     this.nightWindows(this.env.lampOn);
-    this.plant.update(dt, eye, false);
+    const oPress = this.pressed.has('KeyO');
+    const atDesk = this.admin?.scadaDesks.some((d) => Math.abs(d.y - eye.y) < 2.5 && Math.hypot(d.x - eye.x, d.z - eye.z) < 3) ?? false;
+    if (oPress && (atDesk || this.panel.isOpen)) this.panel.toggle();
+    const pm = this.plant.update(dt, eye, oPress && !atDesk && !this.panel.isOpen);
+    if (pm) this.hud.toast(pm, 3000);
+    this.panel.update(dt);
+    this.keys();
+    this.hud.update(eye, this.viewer.heading, this.viewer.mode);
     this.cwr?.setLevel(this.plant.state.cwr);
     this.oht?.setLevel(this.plant.state.oht);
     this.audio?.update(dt, eye, this.camera, this.plant.devices, this.env.lampOn, false, false);
@@ -467,10 +571,33 @@ export class SiteEngine {
     const w = this.origin.toWorld(this.camera.position, new THREE.Vector3());
     this.net3d?.update(w);
     this.land?.update(w);
-    this.sat?.update(this.satOn ? w : null);
+    this.sat?.update(w);
     this.far?.update([w]);
     this.renderer.render(this.scene, this.camera);
   };
+
+  private toggleTour(): void {
+    if (this.tour.active) this.tour.stop();
+    else this.tour.start();
+  }
+
+  private keys(): void {
+    const k = (c: string) => this.pressed.has(c);
+    if (k('KeyH')) this.hud.toggleHelp();
+    if (k('KeyM')) this.hud.toggleMap();
+    if (k('KeyU')) this.setGroundXray(!this.xray);
+    if (k('Backslash')) this.env.setTimeMode(this.env.timeMode === 'day' ? 'night' : this.env.timeMode === 'night' ? 'cycle' : 'day');
+    if (k('KeyI')) Settings.set('labels', LABEL_NEXT[Settings.get().labels]);
+    if (k('KeyK')) Settings.set('sound', !Settings.get().sound);
+    if (k('KeyY')) this.toggleTour();
+    if (this.tour.active) {
+      if (k('Period')) this.tour.next();
+      if (k('Comma')) this.tour.prev();
+      if (k('KeyB')) this.tour.togglePause();
+    }
+    if (k('Digit0') || k('Numpad0')) this.teleport.toggle();
+    this.pressed.clear();
+  }
 
   private xray = false;
   /** U: the ground (terrain, WTP / intake pads, road surfaces) drawn see-through, to show the buried pipes. */

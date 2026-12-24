@@ -4,8 +4,8 @@ import type { SiteTerrain } from './SiteTerrain';
 import { Settings } from './SiteSettings';
 
 /** A CCTV camera: fixed position and the point it watches (site metres). */
-export interface Cctv { name: string; pos: THREE.Vector3; look: THREE.Vector3; pole: boolean }
-interface Hooks { night(): void; pipes(): void; satellite(): void; names(): void }
+export interface Cctv { name: string; pos: THREE.Vector3; look: THREE.Vector3 }
+interface Hooks { night(): void; pipes(): void; names(): void; tour(): void; scada(): void; goto(): void }
 
 const CSS = `
 .vw button{font:14px system-ui,sans-serif;color:#e8f0f3;background:rgba(16,30,38,.86);border:1px solid #46606e;border-radius:8px;padding:9px 12px;cursor:pointer;touch-action:none;user-select:none}
@@ -22,11 +22,10 @@ const CSS = `
 
 /** The only camera of the site: free flight, or a look-around / zoom view from a CCTV position. */
 export class Viewer {
-  readonly poles = new THREE.Group();
   private pos = new THREE.Vector3();
   private yaw = 0;
   private pitch = 0;
-  private fov = 65;
+  private fov = Settings.get().fov;
   private cam = -1;
   private keys = new Set<string>();
   private stick = { x: 0, y: 0 };
@@ -34,7 +33,6 @@ export class Viewer {
   private tag = document.createElement('div');
   private panel = document.createElement('div');
   private buttons: HTMLButtonElement[] = [];
-  private models: THREE.Group[] = [];
 
   constructor(
     parent: HTMLElement,
@@ -74,8 +72,13 @@ export class Viewer {
     this.panel.appendChild(row);
     button('Day / night', hooks.night, row);
     button('Pipes', hooks.pipes, row);
-    button('Satellite', hooks.satellite, row);
     button('Names', hooks.names, row);
+    const row2 = document.createElement('div');
+    row2.className = 'vw-row';
+    this.panel.appendChild(row2);
+    button('Tour', hooks.tour, row2);
+    button('SCADA', hooks.scada, row2);
+    button('Go to', hooks.goto, row2);
     const sound = button('', () => {
       Settings.set('sound', !Settings.get().sound);
       label();
@@ -101,7 +104,6 @@ export class Viewer {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
-    this.buildPoles();
     this.select(cams.length ? 0 : -1);
   }
 
@@ -170,7 +172,7 @@ export class Viewer {
         const b = Math.hypot(e.clientX - other.x, e.clientY - other.y);
         if (a > 10 && b > 10) zoom(a / b);
       } else {
-        const s = 0.004 * (this.fov / 65);
+        const s = 0.004 * Settings.get().mouse * (this.fov / Settings.get().fov);
         this.yaw += (e.clientX - p.x) * s;
         this.pitch = THREE.MathUtils.clamp(this.pitch + (e.clientY - p.y) * s, -1.5, 1.5);
       }
@@ -183,38 +185,37 @@ export class Viewer {
     el.addEventListener('wheel', (e) => zoom(Math.exp(e.deltaY * 0.001)), { passive: true });
   }
 
-  private buildPoles(): void {
-    const metal = new THREE.MeshLambertMaterial({ color: 0x8b959b });
-    const white = new THREE.MeshLambertMaterial({ color: 0xe9edef });
-    const dark = new THREE.MeshLambertMaterial({ color: 0x15191c });
-    for (const c of this.cams) {
-      const g = new THREE.Group();
-      this.models.push(g);
-      this.poles.add(g);
-      if (!c.pole) continue;
-      const h = c.pos.y - this.terrain.heightAt(c.pos.x, c.pos.z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.13, h, 8), metal);
-      pole.position.y = -h / 2;
-      const head = new THREE.Group();
-      const box = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.3, 0.7), white);
-      const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.12, 12).rotateX(Math.PI / 2), dark);
-      lens.position.z = 0.4;
-      head.add(box, lens);
-      head.lookAt(c.look.clone().sub(c.pos));
-      g.add(pole, head);
-    }
-  }
-
   /** A CCTV moved: take its new place if it is the one in use. */
   refresh(i: number): void {
     if (this.cam === i) this.select(i);
   }
 
+  /** Free camera at a site point, looking at another. */
+  place(pos: THREE.Vector3, look: THREE.Vector3): void {
+    this.select(-1);
+    this.pos.copy(pos);
+    const d = look.clone().sub(pos).normalize();
+    this.yaw = Math.atan2(-d.x, -d.z);
+    this.pitch = Math.asin(d.y);
+  }
+
+  /** The guided tour moved the camera: carry on from there afterwards. */
+  follow(): void {
+    if (this.cam >= 0) this.select(-1);
+    this.origin.toWorld(this.camera.position, this.pos);
+    const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
+    this.yaw = e.y;
+    this.pitch = e.x;
+  }
+
+  get heading(): number { return this.yaw; }
+  get mode(): string { return this.cam >= 0 ? `CCTV ${this.cam + 1}` : 'Free camera'; }
+
   private select(i: number): void {
     this.cam = i;
     this.buttons.forEach((b, k) => b.classList.toggle('on', k === i + 1));
     const c = this.cams[i];
-    this.fov = 65;
+    this.fov = Settings.get().fov;
     if (!c) return;
     this.pos.copy(c.pos);
     const d = c.look.clone().sub(c.pos).normalize();
@@ -248,11 +249,6 @@ export class Viewer {
       this.camera.fov = this.fov;
       this.camera.updateProjectionMatrix();
     }
-    // the pole models move with the floating origin; the one being looked through is hidden
-    this.models.forEach((g, i) => {
-      this.origin.toLocal(this.cams[i].pos, g.position);
-      g.visible = i !== this.cam;
-    });
     const c = this.cams[this.cam];
     this.tag.textContent = c ? `● CAM ${this.cam + 1}  ${c.name}  ${new Date().toLocaleTimeString()}` : 'Free camera';
   }

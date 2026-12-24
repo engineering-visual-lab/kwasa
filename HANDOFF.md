@@ -47,3 +47,11 @@ Type-checked only (the uploaded zip lacks some files, so a full build was not po
 - Camera: free camera + CCTV views (src/site/Viewer.ts). CCTV positions: `add(name, target, distance, tilt, compass)` in SiteEngine.ts.
 - Default volume 0.2 (was 0.85); name boards off.
 - Plain (unencrypted) duplicate data files removed from public/site; the app reads the .enc files. They are still in the old zip.
+
+
+# v2.1: only the requested things stay removed
+- Removed (user's list): vehicles, people / AI people, trees, buildings (village houses and shops). Camera: free camera and CCTV positions only, phone and PC. Volume default 0.2.
+- CCTV positions are viewpoints only: no pole, camera box or mast is drawn.
+- Restored from the pre-v2.0 code (harness.zip): 2D map (View2D), SCADA panel, guided tour, mini map / position box / key help (SiteHud), settings, Go to menu (now jumps to the CCTV views), light switch (L, near a board), plant device (O, near it), day / night / cycle, name labels (default near).
+- Phone buttons in the camera panel: Tour, SCADA, Go to. 2D MAP at the top, gear for settings. Satellite: SatelliteGround's own button / N.
+- Any change from here: do not remove a feature the user did not name.

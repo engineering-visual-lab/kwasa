@@ -31,7 +31,7 @@ export interface SiteSettingsData {
 }
 
 const DEFAULTS: SiteSettingsData = {
-  labels: 'off',
+  labels: 'near',
   help: true,
   minimap: true,
   info: true,
@@ -43,7 +43,7 @@ const DEFAULTS: SiteSettingsData = {
   voiceRate: 1,
   shadows: 'medium',
   mouse: 1,
-  fov: 70,
+  fov: 65,
 };
 
 const KEY = 'afilgate.viewer';
