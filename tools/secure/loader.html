@@ -1,0 +1,57 @@
+<style>
+  #lock { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; background: #0d1418; font: 15px system-ui, sans-serif; color: #dfe8ec; }
+  #lock form { display: flex; flex-direction: column; gap: 12px; width: 300px; padding: 26px; border-radius: 12px; background: #16232b; box-shadow: 0 8px 30px #0008; }
+  #lock h2 { margin: 0 0 4px; font-size: 19px; font-weight: 600; }
+  #lock input { padding: 10px 12px; border-radius: 8px; border: 1px solid #33505f; background: #0d1418; color: #fff; font-size: 15px; }
+  #lock button { padding: 10px; border: 0; border-radius: 8px; background: #2f8fc7; color: #fff; font-size: 15px; cursor: pointer; }
+  #lock button:disabled { opacity: .6; cursor: wait; }
+  #lock-msg { min-height: 18px; color: #f08a7a; font-size: 13px; }
+</style>
+<div id="lock">
+  <form id="lock-form" autocomplete="off">
+    <h2>Khulna Water Supply and Sewerage Authority (KWASA)</h2>
+    <div>Enter the password to open the site.</div>
+    <input id="lock-pass" type="password" placeholder="Password" autofocus />
+    <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input id="lock-show" type="checkbox" style="margin:0;width:18px;height:18px" /> Show password</label>
+    <button id="lock-go" type="submit">Open</button>
+    <div id="lock-msg"></div>
+  </form>
+</div>
+<script type="module">
+  // The game code (assets/game.enc) and the site data (site/*.enc) are AES-GCM encrypted with a key derived from the
+  // password (PBKDF2-SHA256). Only the salt and an encrypted check text are public; the password is not stored anywhere.
+  const $ = (id) => document.getElementById(id);
+  const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const lock = await fetch('./site/lock.json').then((r) => r.json());
+  const aes = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const open = (key, buf) => crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+  async function derive(pass) {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: b64(lock.salt), iterations: lock.iter, hash: 'SHA-256' }, base, 256));
+  }
+  async function start(raw) {
+    const key = await aes(raw);
+    await open(key, b64(lock.check)); // throws on a wrong password
+    sessionStorage.setItem('afil-k', btoa(String.fromCharCode(...raw)));
+    window.__afilKey = key;
+    $('lock').remove();
+    const code = await fetch('./assets/game.enc').then((r) => r.arrayBuffer());
+    const js = await open(key, new Uint8Array(code));
+    const url = URL.createObjectURL(new Blob([js], { type: 'text/javascript' }));
+    await import(url);
+  }
+  $('lock-show').addEventListener('change', (e) => { $('lock-pass').type = e.target.checked ? 'text' : 'password'; });
+  const saved = sessionStorage.getItem('afil-k');
+  if (saved) start(b64(saved)).catch(() => sessionStorage.removeItem('afil-k'));
+  $('lock-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('lock-go').disabled = true;
+    $('lock-msg').textContent = '';
+    try {
+      await start(await derive($('lock-pass').value));
+    } catch {
+      $('lock-msg').textContent = 'Wrong password';
+      $('lock-go').disabled = false;
+    }
+  });
+</script>

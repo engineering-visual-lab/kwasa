@@ -1,0 +1,6 @@
+node_modules
+dist
+*.log
+
+# plaintext site data and models (encrypted copies are in public/site/*.enc)
+/secret/
